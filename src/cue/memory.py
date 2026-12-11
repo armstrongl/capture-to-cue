@@ -37,7 +37,7 @@ class Memory:
         self.events.touch(exist_ok=True)
         if self.commit_enabled and not (self.root / ".git").exists():
             self._git("init", "-q")
-            self._commit("Initialize memory files")
+            self.commit("Initialize memory files")
 
     # Capture
 
@@ -50,11 +50,17 @@ class Memory:
         with self.inbox.open("a", encoding="utf-8") as f:
             f.write(line)
         self.log("capture", source=source, chars=len(clean))
-        self._commit("Capture to inbox")
+        self.commit("Capture to inbox")
         return line
 
     def inbox_items(self) -> list[str]:
         return [l for l in self.inbox.read_text(encoding="utf-8").splitlines() if l.startswith("- ")]
+
+    def clear_inbox_items(self, items: list[str]) -> None:
+        """Remove processed items from the inbox. Git history keeps the old text."""
+        done = set(items)
+        lines = self.inbox.read_text(encoding="utf-8").splitlines(keepends=True)
+        self.inbox.write_text("".join(l for l in lines if l.rstrip("\n") not in done), encoding="utf-8")
 
     # Pause
 
@@ -68,7 +74,7 @@ class Memory:
         else:
             self.pause_flag.unlink(missing_ok=True)
         self.log("pause" if paused else "resume")
-        self._commit("Pause" if paused else "Resume")
+        self.commit("Pause" if paused else "Resume")
 
     # Event log
 
@@ -82,7 +88,7 @@ class Memory:
     def _git(self, *args: str) -> None:
         subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
 
-    def _commit(self, message: str) -> None:
+    def commit(self, message: str) -> None:
         if not self.commit_enabled:
             return
         self._git("add", "-A")
