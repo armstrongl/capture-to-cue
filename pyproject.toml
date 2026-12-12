@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Capture-to-cue loop: one inbox, one next task, one cue to start."
 requires-python = ">=3.11"
 dependencies = [
-    "python-telegram-bot>=22,<23",
+    "python-telegram-bot[job-queue]>=22,<23",
+    "anthropic>=2,<3",
 ]
 
 [project.optional-dependencies]

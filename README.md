@@ -6,14 +6,28 @@ The build plan is in the [hackweek MVP build plan](https://claude.ai/artifact/9d
 
 ## Status
 
-Day 1 (capture) is done. The bot puts each text message from you into `inbox.md`. The choose, cue, and check steps come next.
+Days 1 and 2 are done.
+
+- **Capture**: the bot puts each text message from you into `inbox.md`.
+- **Choose**: each morning, and when you send `/brief`, the bot sorts the inbox into tasks and offers a maximum of 3. You tap one to pick it.
+
+The cue and check steps come next.
+
+## How "choose" works
+
+1. The LLM (Claude Haiku) reads the inbox. For each item that is a task, it writes a short title, the first physical step, and a time estimate. Items that are only ideas go to `notes.md`.
+2. Plain code picks the 3 tasks for the brief: tasks in "Now" first, then the oldest open tasks. The LLM does not choose.
+3. You tap a number. That task goes into "Now", which holds a maximum of 3 tasks.
+
+If there is no API key, the API fails, or the daily token cap is reached, each inbox item becomes a task with its raw text and no first step. Capture never depends on the API.
 
 ## Set up
 
 1. Create a bot with [@BotFather](https://core.telegram.org/bots/features#botfather) and copy its token.
 2. Find your chat ID. One way is to send a message to [@userinfobot](https://t.me/userinfobot).
-3. Copy `.env.example` to `.env` and fill in the values.
-4. Install and run:
+3. Optional: create a Claude API key in the [Claude Console](https://console.anthropic.com) and set a monthly spend limit there.
+4. Copy `.env.example` to `.env` and fill in the values.
+5. Install and run:
 
 ```sh
 python3 -m venv .venv
@@ -30,6 +44,10 @@ The bot keeps all state in `DATA_DIR` (default `~/cue-data`). That folder is its
 | --- | --- |
 | `inbox.md` | Raw captures, one bullet per item |
 | `events.jsonl` | One JSON line per event, for measures later |
+| `tasks.json` | All tasks with their status: open, now, done, or dropped |
+| `notes.md` | Inbox items that were ideas, not tasks |
+| `state.json` | The task that you picked last |
+| `usage.json` | LLM tokens used per day |
 | `PAUSED` | Present while the system is paused |
 
 ## Commands
@@ -37,7 +55,9 @@ The bot keeps all state in `DATA_DIR` (default `~/cue-data`). That folder is its
 | Command | What it does |
 | --- | --- |
 | any text | Adds the text to the inbox |
-| `/pause` | Stops all cues |
+| `/brief` | Sorts the inbox and shows up to 3 tasks to pick from |
+| `/now` | Shows the "Now" list |
+| `/pause` | Stops all cues and the morning brief |
 | `/resume` | Starts cues again |
 | `/inbox` | Shows the number of items in the inbox |
 
