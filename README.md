@@ -6,12 +6,22 @@ The build plan is in the [hackweek MVP build plan](https://claude.ai/artifact/9d
 
 ## Status
 
-Days 1 and 2 are done.
+Days 1, 2, and 3 are done.
 
 - **Capture**: the bot puts each text message from you into `inbox.md`.
 - **Choose**: each morning, and when you send `/brief`, the bot sorts the inbox into tasks and offers a maximum of 3. You tap one to pick it.
 
-The cue and check steps come next.
+- **Cue**: after you pick a task, you choose when to start (now, in 15 min, in 1 h, or in 2 h). At that time the bot sends one nudge with the first step and three buttons: Done, Snooze 15 min, and Not today.
+
+The check step comes next.
+
+## How "cue" works
+
+- The cue time is in `state.json`, so a restart does not lose it.
+- If the bot was off or the Mac was asleep, a cue up to 2 hours late is still sent. A cue later than that is logged as missed and is not sent.
+- While the system is paused, cues are not sent.
+- "Not today" puts the task back in the list with no penalty.
+- Each cue and each reply goes to `events.jsonl` with the reply time, for the measures later.
 
 ## How "choose" works
 
@@ -46,7 +56,7 @@ The bot keeps all state in `DATA_DIR` (default `~/cue-data`). That folder is its
 | `events.jsonl` | One JSON line per event, for measures later |
 | `tasks.json` | All tasks with their status: open, now, done, or dropped |
 | `notes.md` | Inbox items that were ideas, not tasks |
-| `state.json` | The task that you picked last |
+| `state.json` | The task that you picked last and its cue time |
 | `usage.json` | LLM tokens used per day |
 | `PAUSED` | Present while the system is paused |
 

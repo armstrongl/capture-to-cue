@@ -17,7 +17,10 @@ from telegram.ext import (
     filters,
 )
 
+from datetime import datetime, timezone
+
 from . import choose, config, llm
+from .cue import START_OPTIONS, Cues, cue_text, start_label
 from .memory import Memory
 from .tasks import NOW_LIMIT, NowListFull, TaskStore
 
@@ -42,6 +45,38 @@ def build(cfg: config.Config, memory: Memory, client=None) -> Application:
     owner = filters.Chat(chat_id=cfg.owner_chat_id)
     store = TaskStore(memory)
     budget = llm.TokenBudget(memory.root / "usage.json", cfg.daily_token_cap)
+    cues = Cues(memory, store)
+
+    def cue_keyboard(task_id: int) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("Done", callback_data=f"cue:done:{task_id}"),
+                    InlineKeyboardButton("Snooze 15 min", callback_data=f"cue:snooze:{task_id}"),
+                    InlineKeyboardButton("Not today", callback_data=f"cue:not_today:{task_id}"),
+                ]
+            ]
+        )
+
+    def plan_cue_job(when) -> None:
+        for job in app.job_queue.get_jobs_by_name("cue"):
+            job.schedule_removal()
+        app.job_queue.run_once(send_cue, when=when, name="cue")
+
+    async def send_cue(context: ContextTypes.DEFAULT_TYPE) -> None:
+        action, task, late = cues.due_action()
+        if action == "paused":
+            memory.log("cue_skipped_paused", task=task.id)
+            cues.clear()
+            memory.commit("Cue skipped while paused")
+        elif action == "missed":
+            # The Mac slept or the bot was off. A cue hours late does more harm than good.
+            cues.mark_missed(task.id, late)
+        elif action == "send":
+            await context.bot.send_message(
+                chat_id=cfg.owner_chat_id, text=cue_text(task), reply_markup=cue_keyboard(task.id)
+            )
+            cues.mark_sent(task.id, late)
 
     async def send_brief(chat_id: int, bot) -> None:
         added, kept, how = choose.process_inbox(memory, store, client, budget)
@@ -83,6 +118,12 @@ def build(cfg: config.Config, memory: Memory, client=None) -> Application:
         if update.effective_chat is None or update.effective_chat.id != cfg.owner_chat_id:
             return
         await query.answer()
+        if query.data.startswith("when:"):
+            await on_when(query, query.data)
+            return
+        if query.data.startswith("cue:"):
+            await on_cue(query, query.data)
+            return
         if query.data == "skip":
             memory.log("brief_skip")
             memory.commit("Brief skipped")
@@ -100,7 +141,41 @@ def build(cfg: config.Config, memory: Memory, client=None) -> Application:
             )
             return
         step = f"\nFirst step: {task.first_step}" if task.first_step else ""
-        await query.edit_message_text(f"Picked: {task.title}{step}")
+        row = [InlineKeyboardButton(start_label(m), callback_data=f"when:{task.id}:{m}") for m in START_OPTIONS]
+        await query.edit_message_text(
+            f"Picked: {task.title}{step}\n\nWhen do you want to start?", reply_markup=InlineKeyboardMarkup([row])
+        )
+
+    async def on_when(query, data: str) -> None:
+        _, task_id, minutes = data.split(":")
+        task_id, minutes = int(task_id), int(minutes)
+        task = store.get(task_id)
+        if task is None or task.status != "now":
+            await query.edit_message_text("That task is no longer in \"Now\". Send /brief again.")
+            return
+        at = cues.schedule(task_id, minutes)
+        plan_cue_job(at)
+        if minutes == 0:
+            await query.edit_message_text(f"Picked: {task.title}")
+        else:
+            local = at.astimezone(cfg.tz).strftime("%H:%M")
+            await query.edit_message_text(f"Picked: {task.title}\nI will nudge you at {local}.")
+
+    async def on_cue(query, data: str) -> None:
+        _, outcome, task_id = data.split(":")
+        task_id = int(task_id)
+        try:
+            task = cues.reply(task_id, outcome)
+        except (KeyError, ValueError):
+            await query.edit_message_text("I could not find that task.")
+            return
+        if outcome == "snooze":
+            plan_cue_job(cues.pending()[1])
+            await query.edit_message_text(f"Snoozed: {task.title}. I will nudge you again in 15 min.")
+        elif outcome == "done":
+            await query.edit_message_text(f"Done: {task.title}")
+        else:
+            await query.edit_message_text(f"OK. {task.title} goes back to the list. No problem.")
 
     async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         memory.set_paused(True)
@@ -127,8 +202,12 @@ def build(cfg: config.Config, memory: Memory, client=None) -> Application:
     app.add_handler(CommandHandler("resume", resume, filters=owner))
     app.add_handler(CommandHandler("inbox", inbox, filters=owner))
     app.add_handler(MessageHandler(owner & filters.TEXT & ~filters.COMMAND, capture))
-    app.add_handler(CallbackQueryHandler(on_button, pattern=r"^(pick:\d+|skip)$"))
+    app.add_handler(CallbackQueryHandler(on_button, pattern=r"^(pick:\d+|skip|when:\d+:\d+|cue:(done|snooze|not_today):\d+)$"))
     app.job_queue.run_daily(morning, time=cfg.morning_time, name="morning_brief")
+    # After a restart, put back a cue that is not sent yet. A late one runs at once and send_cue decides.
+    pending = cues.pending()
+    if pending is not None:
+        plan_cue_job(max(pending[1], datetime.now(timezone.utc)))
     return app
 
 
